@@ -10,6 +10,21 @@ CI is the gate. A release is a tag, the draft that `release.yml` builds from it,
 
 `release.yml` runs on the tag. It rebuilds the pinned FFmpeg, reruns the tests and format check, builds the `Release` package, runs `Test-Release.ps1`, builds the setup and runs `Test-Installer.ps1 -AllowRealStartMenu` against it on the throwaway runner, signs and verifies the update manifest, creates the build-provenance attestation, builds and verifies `SHA256SUMS`, and creates the draft.
 
+## Supported environments and manual checks
+
+BookSplice runs on 64-bit Windows 10 version 1809 or later and Windows 11. The Windows application is checked at 100%, 150% and 200% display scaling. Each window opens inside the work area of the monitor it opens on, and the main window's 760 by 480 minimum fits a 1920 by 1080 screen at 200% with the taskbar showing.
+
+CI covers what it can without a person at the screen. The GUI tests run in process on Windows, including the populated main window at its minimum size with the root DPI set to 150% and 200%. Those tests place windows off screen and check layout only; they are not evidence of what a user sees. `Test-Release.ps1` starts the packaged application on the hosted runner, restores a saved queue holding a generated book, converts it through UI Automation and checks the output and audit record.
+
+Before a release candidate, check these on a real desktop and record what was checked, and on which Windows version and display, in the release body:
+
+- The main window and every dialog with a populated queue at 100%, 150% and 200%, and at the highest scaling a 1920 by 1080 display offers.
+- Moving the open application between monitors with different scaling. With one monitor, changing the scale while the application is open goes through the same DPI change, but a real drag is still worth doing when two monitors are available.
+- Add folder and Add files, through the native pickers, and the group preview and import choice dialogs they lead to.
+- Narrator or NVDA reading the queue status, the track order choice and the metadata fields, and cancelling a running conversion from the keyboard.
+- A high contrast theme.
+- The crash notice and crash summary windows.
+
 ## Reproduce CI locally (optional)
 
 Use this block to chase a CI failure or to check a change before pushing. A release does not require it, and there is no local double build or hash comparison.
@@ -34,7 +49,7 @@ dotnet format --verify-no-changes --no-restore
 .\scripts\Test-Release.ps1 -ArchivePath .\artifacts\release\BookSplice-0.2.1-win-x64.zip -ChecksumPath .\artifacts\release\BookSplice-0.2.1-win-x64.zip.sha256
 ```
 
-`Test-Release.ps1` verifies the checksum, archive structure, required license files, exact pinned FFmpeg license digest, and packaged GUI startup. It then runs the packaged CLI, converts generated audio with full-decode validation, probes the M4B, checks its chapter and audio stream, confirms an audit record exists, and confirms the source hash did not change.
+`Test-Release.ps1` verifies the checksum, archive structure, required license files and exact pinned FFmpeg license digest. It then runs the packaged CLI, converts generated audio with full-decode validation, probes the M4B, checks its chapter and audio stream, confirms an audit record exists, and confirms the source hash did not change. Last, it starts the packaged GUI with a saved queue holding a generated three-track book, converts that book through UI Automation, waits for the row to report the finished conversion, closes the application, and runs the same checks with one chapter per track.
 
 ## Installer
 
