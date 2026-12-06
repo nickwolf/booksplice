@@ -88,7 +88,7 @@ public sealed class BookPaneLayoutTests
   });
 
   [Fact]
-  public void AtTheMinimumWindowTheTabsKeepUsableHeight() => RunWindow(760, 520, async (window, model) =>
+  public void AtTheMinimumWindowTheTabsKeepUsableHeight() => RunWindow(760, 480, async (window, model) =>
   {
     await Select(window, model);
     var panel = (DockPanel)window.FindName("SelectedBookPanel");
@@ -97,6 +97,51 @@ public sealed class BookPaneLayoutTests
     var scroll = (ScrollViewer)window.FindName("BookPaneScroll");
     Assert.True(scroll.ScrollableHeight > 0, "The pane should fall back to scrolling when the window is this short.");
   });
+
+  [Theory]
+  [InlineData(1.5)]
+  [InlineData(2.0)]
+  public void APopulatedWindowAtItsMinimumSizeKeepsThePrimaryActionsInViewAndTheSelectedBooksControlsReachable(double scale) => RunWindow(760, 480, async (window, model) =>
+  {
+    var item = await Select(window, model);
+    Assert.Equal(window.MinWidth, window.ActualWidth, 0.5);
+    Assert.Equal(window.MinHeight, window.ActualHeight, 0.5);
+    Assert.Equal(scale, VisualTreeHelper.GetDpi(window).DpiScaleX);
+    var scroll = (ScrollViewer)window.FindName("BookPaneScroll");
+    var panel = (DockPanel)window.FindName("SelectedBookPanel");
+    Assert.Equal(Visibility.Visible, panel.Visibility);
+
+    var actions = (WrapPanel)window.FindName("PrimaryActions");
+    foreach (var button in actions.Children.OfType<Button>().Where(button => button.IsVisible))
+      AssertInView(window, button, button.Content?.ToString());
+
+    var reachable = new List<FrameworkElement>
+    {
+      (FrameworkElement)window.FindName("ConvertSelectedButton"), (FrameworkElement)window.FindName("CopyDiagnosticsButton"),
+      (FrameworkElement)window.FindName("BookSettings"), Descendants<TabControl>(panel).Single()
+    };
+    foreach (var control in reachable)
+    {
+      Assert.True(control.IsVisible, $"{control.Name} is hidden");
+      var top = control.TranslatePoint(new Point(), window).Y;
+      var left = control.TranslatePoint(new Point(), window).X;
+      Assert.True(left >= 0 && left + control.ActualWidth <= window.ActualWidth + 1, $"{control.Name} is cut off sideways");
+      if (top + control.ActualHeight > window.ActualHeight + 1)
+      {
+        Assert.True(scroll.ScrollableHeight > 0, $"{control.Name} runs past the window and the pane cannot scroll");
+        Assert.True(control.IsDescendantOf(scroll));
+      }
+    }
+    Assert.True(item.CanConvert);
+  }, scale);
+
+  private static void AssertInView(Window window, FrameworkElement element, string? name)
+  {
+    var location = element.TranslatePoint(new Point(), window);
+    Assert.True(element.ActualWidth > 0 && element.ActualHeight > 0, $"{name} has no size");
+    Assert.True(location.X >= 0 && location.X + element.ActualWidth <= window.ActualWidth + 1, $"{name} is cut off sideways");
+    Assert.True(location.Y >= 0 && location.Y + element.ActualHeight <= window.ActualHeight + 1, $"{name} is below the window");
+  }
 
   private static async Task<BookQueueItemViewModel> Select(MainWindow window, MainWindowViewModel model)
   {
@@ -110,7 +155,7 @@ public sealed class BookPaneLayoutTests
     return item;
   }
 
-  private static void RunWindow(double width, double height, Func<MainWindow, MainWindowViewModel, Task> check) => DispatcherTestHost.Run(async _ =>
+  private static void RunWindow(double width, double height, Func<MainWindow, MainWindowViewModel, Task> check, double dpiScale = 1) => DispatcherTestHost.Run(async _ =>
   {
     var root = Directory.CreateTempSubdirectory("booksplice-pane-").FullName;
     try
@@ -120,6 +165,7 @@ public sealed class BookPaneLayoutTests
       var output = Directory.CreateDirectory(Path.Combine(root, "out")).FullName;
       var window = new MainWindow(new JsonSettingsStore(root), AppSettings.Defaults with { OutputDirectory = output }, services)
       { ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = -10000, Top = -10000, Width = width, Height = height };
+      if (dpiScale != 1) VisualTreeHelper.SetRootDpi(window, new DpiScale(dpiScale, dpiScale));
       window.Show();
       Settle(window);
       var model = (MainWindowViewModel)window.DataContext;

@@ -486,9 +486,12 @@ public sealed class EditCopyTests
     Settle(window);
     Assert.False(create.IsEnabled);
     Assert.Equal("Every chapter needs a title.", ((TextBlock)window.FindName("ProblemText")).Text);
+    Assert.Equal("A chapter needs a title", AutomationProperties.GetHelpText(chapterBoxes[1]));
+    Assert.Equal("", AutomationProperties.GetHelpText(chapterBoxes[0]));
     Assert.Equal(2, preview.Items.Count);
     chapterBoxes[1].Text = "Second";
     Settle(window);
+    Assert.Equal("", AutomationProperties.GetHelpText(chapterBoxes[1]));
     Assert.True(create.IsEnabled);
     Assert.Equal(["Title: \"Made Up Tale\" -> \"Typed Title\"", "Chapter 2: \"Two\" -> \"Second\""], preview.Items.Cast<string>());
 
