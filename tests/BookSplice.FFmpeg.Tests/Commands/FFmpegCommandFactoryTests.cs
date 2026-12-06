@@ -26,7 +26,7 @@ public sealed class FFmpegCommandFactoryTests
   [Fact]
   public void CreateFinalStreamCopyDoesNotSelectAnAudioEncoder()
   {
-    var spec = Factory().CreateFinal(Plan(AudioStrategy.AacStreamCopy), @"C:\temp\out.m4b", @"C:\temp\concat.txt");
+    var spec = Factory().CreateFinal(Plan(AudioStrategy.AacStreamCopy), @"C:\temp\out.m4b");
     Assert.Equal("copy", spec.Arguments[spec.Arguments.ToList().IndexOf("-c:a") + 1]);
     Assert.DoesNotContain("aac_low", spec.Arguments);
   }
@@ -44,9 +44,9 @@ public sealed class FFmpegCommandFactoryTests
   public void CreateFinalEmbeddedCoverMapsTheExtractedFileAndNeverTheSourcePicture()
   {
     var cover = new CoverCandidate("hash", CoverOrigin.EmbeddedPicture, @"C:\input\later.mp3", 3, "image/jpeg", 1, 1, CoverSemanticType.FrontCover, false);
-    var spec = Factory().CreateFinal(Plan(AudioStrategy.AacStreamCopy, 2, cover: cover), @"C:\temp\out.m4b", @"C:\temp\concat.txt", coverFile: @"C:\temp\cover.jpg");
+    var spec = Factory().CreateFinal(Plan(AudioStrategy.AacStreamCopy, 2, cover: cover), @"C:\temp\out.m4b", intermediateAudio: @"C:\temp\intermediate.m4a", coverFile: @"C:\temp\cover.jpg");
     var inputs = spec.Arguments.Select((value, index) => (value, index)).Where(item => item.value == "-i").Select(item => spec.Arguments[item.index + 1]).ToArray();
-    Assert.Equal([@"C:\temp\concat.txt", @"C:\temp\cover.jpg"], inputs);
+    Assert.Equal([@"C:\temp\intermediate.m4a", @"C:\temp\cover.jpg"], inputs);
     Assert.DoesNotContain(@"C:\input\later.mp3", spec.Arguments);
     var mapIndex = spec.Arguments.ToList().IndexOf("-map", spec.Arguments.ToList().IndexOf("-map") + 1);
     Assert.Equal("1:v:0", spec.Arguments[mapIndex + 1]);
@@ -157,11 +157,19 @@ public sealed class FFmpegCommandFactoryTests
   {
     var prefix = new[] { "-hide_banner", "-loglevel", "error", "-nostdin", "-progress", "pipe:1", "-nostats" };
     Assert.Equal(prefix.Concat(["-i", @"C:\input\one.mp3", "-map", "0:a:0", "-c:a", "copy", "-movflags", "+faststart", "-f", "ipod", "-y", @"C:\temp\copy-one.m4b"]), Factory().CreateFinal(Plan(AudioStrategy.AacStreamCopy), @"C:\temp\copy-one.m4b").Arguments);
-    Assert.Equal(prefix.Concat(["-f", "concat", "-safe", "0", "-i", @"C:\temp\concat.txt", "-map", "0:a:0", "-c:a", "copy", "-movflags", "+faststart", "-f", "ipod", "-y", @"C:\temp\copy-many.m4b"]), Factory().CreateFinal(Plan(AudioStrategy.AacStreamCopy, 2), @"C:\temp\copy-many.m4b", @"C:\temp\concat.txt").Arguments);
+    Assert.Equal(prefix.Concat(["-i", @"C:\temp\intermediate.m4a", "-map", "0:a:0", "-c:a", "copy", "-movflags", "+faststart", "-f", "ipod", "-y", @"C:\temp\copy-many.m4b"]), Factory().CreateFinal(Plan(AudioStrategy.AacStreamCopy, 2), @"C:\temp\copy-many.m4b", intermediateAudio: @"C:\temp\intermediate.m4a").Arguments);
+    Assert.Throws<ArgumentException>(() => Factory().CreateFinal(Plan(AudioStrategy.AacStreamCopy, 2), @"C:\temp\copy-many.m4b"));
     Assert.Equal(prefix.Concat(["-i", @"C:\input\one.mp3", "-map", "0:a:0", "-c:a", "aac", "-profile:a", "aac_low", "-b:a", "96k", "-ar", "44100", "-ac", "2", "-movflags", "+faststart", "-f", "ipod", "-y", @"C:\temp\direct.m4b"]), Factory().CreateFinal(Plan(AudioStrategy.DirectTranscode), @"C:\temp\direct.m4b").Arguments);
     Assert.Equal(prefix.Concat(["-i", @"C:\input\one.mp3", "-i", @"C:\input\later1.mp3", "-/filter_complex", @"C:\temp\filter.txt", "-map", "[aout]", "-c:a", "aac", "-profile:a", "aac_low", "-b:a", "96k", "-ar", "44100", "-ac", "2", "-movflags", "+faststart", "-f", "ipod", "-y", @"C:\temp\filter.m4b"]), Factory().CreateFinal(Plan(AudioStrategy.FilterConcatTranscode, 2), @"C:\temp\filter.m4b", filterGraph: @"C:\temp\filter.txt").Arguments);
     Assert.Equal(prefix.Concat(["-i", @"C:\temp\intermediate.m4a", "-map", "0:a:0", "-c:a", "copy", "-movflags", "+faststart", "-f", "ipod", "-y", @"C:\temp\segmented.m4b"]), Factory().CreateFinal(Plan(AudioStrategy.SegmentedTranscode, 2), @"C:\temp\segmented.m4b", intermediateAudio: @"C:\temp\intermediate.m4a").Arguments);
     Assert.Throws<ArgumentException>(() => Factory().CreateFinal(Plan(AudioStrategy.SegmentedTranscode, 2), @"C:\temp\segmented.m4b"));
+  }
+
+  [Fact]
+  public void CreateCopyExtractionCopiesOnlyTheFirstAudioStreamToAdts()
+  {
+    var prefix = new[] { "-hide_banner", "-loglevel", "error", "-nostdin", "-progress", "pipe:1", "-nostats" };
+    Assert.Equal(prefix.Concat(["-i", @"C:\input\one.m4a", "-map", "0:a:0", "-c", "copy", "-f", "adts", "-y", @"C:\temp\source-0000.aac"]), Factory().CreateCopyExtraction(@"C:\input\one.m4a", @"C:\temp\source-0000.aac").Arguments);
   }
 
   private static FFmpegCommandFactory Factory() => new(new MediaToolSet("ffmpeg.exe", "ffprobe.exe", "pinned", "pinned"));

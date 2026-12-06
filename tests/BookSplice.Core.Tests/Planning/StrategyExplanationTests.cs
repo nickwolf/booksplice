@@ -21,6 +21,13 @@ public sealed class StrategyExplanationTests
   }
 
   [Fact]
+  public void PacketEvidenceIsNamed()
+  {
+    var explanation = StrategyExplanation.Create(AudioStrategy.FilterConcatTranscode, ["stream-copy.packet-timing.missing", "stream-copy.packet-size.unsupported"]);
+    Assert.Equal(["The source AAC packets do not hold 1024 samples each.", "Could not confirm that the source audio can be copied because the probe did not report its packet timing."], explanation.Reasons);
+  }
+
+  [Fact]
   public void ChannelPolicyIsExplainedAsASettingChange()
   {
     var explanation = StrategyExplanation.Create(AudioStrategy.DirectTranscode, ["stream-copy.channel-policy"]);

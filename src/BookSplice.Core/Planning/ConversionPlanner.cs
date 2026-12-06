@@ -51,7 +51,7 @@ public sealed class ConversionPlanner : IConversionPlanner
     }
     var cover = string.IsNullOrWhiteSpace(options.SelectedCoverHash) ? analysis.Cover.Selected : analysis.Cover.Candidates.SingleOrDefault(c => string.Equals(c.ContentHash, options.SelectedCoverHash, StringComparison.OrdinalIgnoreCase));
     if (options.OmitCover) cover = null;
-    var format = SelectAudioFormat(analysis, options.Settings.ChannelPolicy);
+    var format = SelectAudioFormat(analysis, options.Settings.ChannelPolicy, strategy);
     IReadOnlyList<ChapterEntry> chapters;
     if (options.ChapterMarks is { } marks)
     {
@@ -62,11 +62,17 @@ public sealed class ConversionPlanner : IConversionPlanner
     }
     else chapters = analysis.Chapters.Entries.Select(chapter => options.ChapterTitles.TryGetValue(chapter.SourceRelativePath, out var title)
       ? chapter with { Title = string.IsNullOrWhiteSpace(title) ? chapter.Title : title.Trim() } : chapter).ToArray();
+    StreamCopyJoin? copyJoin = null;
+    if (strategy == AudioStrategy.AacStreamCopy && analysis.OrderedFiles.Count > 1)
+    {
+      copyJoin = StreamCopyJoin.Create(analysis.OrderedFiles.Select(file => file.ProbeResult.AudioStreams[0].PacketTiming!).ToArray());
+      if (analysis.Chapters.Entries.Count > 0) chapters = copyJoin.MapChapters(chapters, analysis.Chapters.Entries.Select(entry => entry.StartMicroseconds).ToArray(), format.SampleRate);
+    }
     chapters = LongChapterSplitter.Split(chapters, format.SampleRate);
     var jobs = options.Settings.ConversionJobs ?? AutomaticConversionJobs;
     var metadataProfile = _profiles.Find(options.Settings.MetadataProfileId);
     if (metadataProfile is null) return Task.FromResult(new ConversionPlanningResult(BookAnalysisStatus.Invalid, null, [new("planning.metadata-profile-unknown", AnalysisDiagnosticSeverity.Error, "The selected metadata profile is unavailable.")]));
-    var plan = new ConversionPlan(analysis.OrderedFiles.Select(file => file.FullPath).ToArray(), metadata, cover, chapters, options.QualityProfile, options.Settings.ValidationLevel, options.CollisionPolicy, output, strategy, reasons, space, jobs, options.Settings.ConversionJobs is null ? "benchmark-host-automatic-6" : "explicit-setting", metadataProfile, format.SampleRate, format.Channels, sourceDurationsMicroseconds: analysis.OrderedFiles.Select(SourceDurationEvidence.ReadMicroseconds).ToArray());
+    var plan = new ConversionPlan(analysis.OrderedFiles.Select(file => file.FullPath).ToArray(), metadata, cover, chapters, options.QualityProfile, options.Settings.ValidationLevel, options.CollisionPolicy, output, strategy, reasons, space, jobs, options.Settings.ConversionJobs is null ? "benchmark-host-automatic-6" : "explicit-setting", metadataProfile, format.SampleRate, format.Channels, sourceDurationsMicroseconds: analysis.OrderedFiles.Select(SourceDurationEvidence.ReadMicroseconds).ToArray(), copyJoin: copyJoin);
     return Task.FromResult(new ConversionPlanningResult(BookAnalysisStatus.Ready, plan, diagnostics, space, strategy, reasons));
   }
 
@@ -95,11 +101,11 @@ public sealed class ConversionPlanner : IConversionPlanner
     foreach (var (field, edit) in edits.Where(pair => pair.Value.IsSet)) fields[field] = edit.Value is null ? AggregatedValue.Missing(field) : new AggregatedValue(field, AggregationState.Consistent, edit.Value, []);
     return new BookMetadata(fields, new Dictionary<string, string>(source.PreservedTags, StringComparer.OrdinalIgnoreCase), source.InputKeys.ToDictionary(pair => pair.Key, pair => (IReadOnlyList<string>)pair.Value.ToArray()));
   }
-  private static (int SampleRate, int Channels) SelectAudioFormat(BookAnalysis analysis, ChannelPolicy channelPolicy)
+  private static (int SampleRate, int Channels) SelectAudioFormat(BookAnalysis analysis, ChannelPolicy channelPolicy, AudioStrategy strategy)
   {
     var tracks = analysis.OrderedFiles.Select(file => file.ProbeResult.AudioStreams.Count > 0 ? file.ProbeResult.AudioStreams[0] : null).ToArray();
     var rates = tracks.Select(track => track?.SampleRate).ToArray();
-    var sampleRate = rates.Length > 0 && rates.All(rate => rate is 32_000 or 44_100 or 48_000) && rates.Distinct().Count() == 1 ? rates[0]!.Value : 44_100;
+    var sampleRate = strategy == AudioStrategy.AacStreamCopy ? rates[0]!.Value : rates.Length > 0 && rates.All(rate => rate is 32_000 or 44_100 or 48_000) && rates.Distinct().Count() == 1 ? rates[0]!.Value : 44_100;
     var channels = tracks.Select(track => track?.Channels).ToArray();
     var channelCount = channelPolicy switch
     {
@@ -115,7 +121,7 @@ public sealed class ConversionPlanner : IConversionPlanner
       ? analysis.OrderedFiles.Aggregate(0m, (sum, file) => checked(sum + CopyBytes(file)))
       : checked((decimal)analysis.Chapters.TotalDurationMicroseconds / 1_000_000m * profile.AudioBitrateKbps * 125m);
     var finalBytes = checked((long)decimal.Ceiling(final * ContainerAndMetadataOverhead));
-    var temporary = strategy == AudioStrategy.SegmentedTranscode ? checked(finalBytes * 2) : finalBytes;
+    var temporary = strategy == AudioStrategy.SegmentedTranscode || strategy == AudioStrategy.AacStreamCopy && analysis.OrderedFiles.Count > 1 ? checked(finalBytes * 2) : finalBytes;
     var total = WithMargin(checked(finalBytes + temporary));
     var destinationVolume = Path.GetPathRoot(Path.GetFullPath(destinationDirectory));
     var temporaryVolume = _temporaryDirectory is null ? null : Path.GetPathRoot(Path.GetFullPath(_temporaryDirectory));

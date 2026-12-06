@@ -32,8 +32,9 @@ public sealed class FFprobeMediaProbe : IMediaProbe
       chapters = NeroChapterReader.Read(inputPath, duration, chapters) ?? chapters;
     if (audio.Length == 1 && (string.Equals(audio[0].CodecName, "mp3", StringComparison.OrdinalIgnoreCase) || string.Equals(audio[0].CodecName, "aac", StringComparison.OrdinalIgnoreCase)))
     {
-      duration = await GetExactDurationAsync(inputPath, audio[0], cancellationToken).ConfigureAwait(false);
-      audio[0] = audio[0] with { Duration = duration };
+      var timing = await GetPacketTimingAsync(inputPath, audio[0], cancellationToken).ConfigureAwait(false);
+      duration = timing.Duration;
+      audio[0] = audio[0] with { Duration = duration, PacketTiming = timing.Packets };
     }
     var otherStreams = (document.Streams ?? []).Where(s => !string.Equals(s.CodecType, "audio", StringComparison.OrdinalIgnoreCase) && s.Disposition?.AttachedPic != 1)
       .Select(s => new MediaStreamInfo(s.Index, s.CodecType, s.CodecName, s.CodecTag)).ToArray();
@@ -41,7 +42,7 @@ public sealed class FFprobeMediaProbe : IMediaProbe
   }
 
   // Every packet is read in order because the demuxer attaches the end padding only to the real last packet.
-  private async Task<decimal> GetExactDurationAsync(string inputPath, AudioTrack track, CancellationToken cancellationToken)
+  private async Task<(decimal Duration, PacketTiming Packets)> GetPacketTimingAsync(string inputPath, AudioTrack track, CancellationToken cancellationToken)
   {
     var result = await _runner.RunAsync(new ProcessSpec(_tools.FFprobePath,
       ["-v", "error", "-select_streams", "a:0", "-show_packets", "-show_entries", "packet=duration:packet_side_data=side_data_type,skip_samples,discard_padding", "-of", "csv=p=0", inputPath]), null, cancellationToken).ConfigureAwait(false);
@@ -49,7 +50,7 @@ public sealed class FFprobeMediaProbe : IMediaProbe
     return PacketDuration(result.StandardOutput, track);
   }
 
-  private static decimal PacketDuration(string packets, AudioTrack track)
+  private static (decimal Duration, PacketTiming Packets) PacketDuration(string packets, AudioTrack track)
   {
     long packetCount = 0;
     string? first = null;
@@ -79,9 +80,11 @@ public sealed class FFprobeMediaProbe : IMediaProbe
     if (samplesPerPacket <= 0 || Math.Abs(samplesPerPacketValue - samplesPerPacket) > 0.000001m)
       throw new MediaProbeException("ffprobe returned an unsupported packet duration.", []);
 
-    var decodedSamples = checked(packetCount * samplesPerPacket - Gapless(first.Split(',')).SkipSamples - Gapless(last.Split(',')).DiscardPadding);
+    var skip = Gapless(first.Split(',')).SkipSamples;
+    var discard = Gapless(last.Split(',')).DiscardPadding;
+    var decodedSamples = checked(packetCount * samplesPerPacket - skip - discard);
     if (decodedSamples <= 0) throw new MediaProbeException("ffprobe returned a non-positive decoded duration.", []);
-    return checked((decimal)decodedSamples / track.SampleRate.Value);
+    return (checked((decimal)decodedSamples / track.SampleRate.Value), new PacketTiming(packetCount, samplesPerPacket, skip, discard));
   }
 
   private static (long SkipSamples, long DiscardPadding) Gapless(string[] fields)

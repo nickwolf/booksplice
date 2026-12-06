@@ -45,7 +45,9 @@ public sealed class StreamCopyEligibilityTests
       ([File("a.m4a", start: -1m)], "stream-copy.timestamp.negative"),
       ([File("a.m4a", start: 1m)], "stream-copy.timestamp.nonzero"),
       ([File("a.m4a", container: "matroska")], "stream-copy.container.unsupported"),
-      ([File("a.m4b")], "stream-copy.existing-m4b")
+      ([File("a.m4b")], "stream-copy.existing-m4b"),
+      ([File("a.m4a", hasTiming: false)], "stream-copy.packet-timing.missing"),
+      ([File("a.m4a", timing: new PacketTiming(10, 960, 0, 0))], "stream-copy.packet-size.unsupported")
     };
 
     foreach (var test in cases)
@@ -63,8 +65,8 @@ public sealed class StreamCopyEligibilityTests
     Assert.Contains("stream-copy.timestamp.nonzero", result.ReasonCodes);
   }
 
-  private static SourceFile File(string path, string codecName = "aac", string? profile = "LC", int sampleRate = 44100, string? extradataHash = "abc", string container = "mov,mp4,m4a,3gp,3g2,mj2", int? channels = 1, string? layout = "mono", Rational? timeBase = null, string? tag = "mp4a", decimal? start = 0m)
+  private static SourceFile File(string path, string codecName = "aac", string? profile = "LC", int sampleRate = 44100, string? extradataHash = "abc", string container = "mov,mp4,m4a,3gp,3g2,mj2", int? channels = 1, string? layout = "mono", Rational? timeBase = null, string? tag = "mp4a", decimal? start = 0m, bool hasTiming = true, PacketTiming? timing = null)
     => new(path, path, new MediaProbeResult([
-      new AudioTrack(0, codecName, "audio", channels, sampleRate, 1m, timeBase ?? new Rational(1, sampleRate), new Dictionary<string, string>(), profile, layout, start, tag, extradataHash, 64000)
+      new AudioTrack(0, codecName, "audio", channels, sampleRate, 1m, timeBase ?? new Rational(1, sampleRate), new Dictionary<string, string>(), profile, layout, start, tag, extradataHash, 64000, hasTiming ? timing ?? new PacketTiming(10, 1024, 0, 0) : null)
     ], [], [], new TagCollection([]), new Dictionary<string, string>(), [], 1m, container, 100));
 }

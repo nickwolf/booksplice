@@ -105,7 +105,7 @@ public sealed class FFmpegRealMediaIntegrationTests
       await File.WriteAllTextAsync(sentinel, "destination sentinel");
       var runner = new RecordingRunner(new ProcessRunner());
       var jobRoot = Path.Combine(root.Path, "jobs", strategy.ToString());
-      var plan = CreatePlan(strategy, sources, destination, sourceRoot);
+      var plan = CreatePlan(strategy, sources, destination, sourceRoot, await CopyJoinAsync(tools, strategy, sources));
       var result = await new FFmpegConversionExecutor(
         runner,
         new FFmpegCommandFactory(tools),
@@ -134,6 +134,14 @@ public sealed class FFmpegRealMediaIntegrationTests
         Assert.Equal(1, ffmpegSpecs.Count(spec => ValueAfter(spec, "-c:a") == "copy"));
         Assert.Equal(sources.Count + encodes + 2, ffmpegSpecs.Length);
       }
+      else if (strategy == AudioStrategy.AacStreamCopy)
+      {
+        Assert.Equal(sources.Count, ffmpegSpecs.Count(spec => ValueAfter(spec, "-f") == "adts"));
+        Assert.Equal(1, ffmpegSpecs.Count(spec => spec.Arguments.Contains("-itsoffset")));
+        Assert.Equal(sources.Count + 2, ffmpegSpecs.Length);
+        Assert.DoesNotContain(ffmpegSpecs, spec => spec.Arguments.Contains("concat"));
+        Assert.Equal("copy", ValueAfter(ffmpegSpecs[^1], "-c:a"));
+      }
       else
       {
         Assert.Single(ffmpegSpecs);
@@ -157,7 +165,7 @@ public sealed class FFmpegRealMediaIntegrationTests
   }
 
   [PinnedMediaFact]
-  public async Task StreamCopyUsesRealConcatManifestWithApostropheAndUnicodePath()
+  public async Task StreamCopyReadsSourcesAndWritesItsWorkFilesUnderApostropheAndUnicodePaths()
   {
     var tools = ResolveTools();
     using var root = new TemporaryDirectory();
@@ -172,16 +180,12 @@ public sealed class FFmpegRealMediaIntegrationTests
       runner,
       new FFmpegCommandFactory(tools),
       new Mp4MetadataWriter(),
-      jobRoot).ExecuteAsync(CreatePlan(AudioStrategy.AacStreamCopy, [first, second], destination, sourceRoot), CancellationToken.None);
+      jobRoot).ExecuteAsync(CreatePlan(AudioStrategy.AacStreamCopy, [first, second], destination, sourceRoot, await CopyJoinAsync(tools, AudioStrategy.AacStreamCopy, [first, second])), CancellationToken.None);
 
     Assert.Equal(ExecutionStatus.Succeeded, result.Status);
     Assert.NotNull(result.TemporaryOutputPath);
-    var final = runner.Specs.Last(spec => spec.FileName.EndsWith("ffmpeg.exe", StringComparison.OrdinalIgnoreCase));
-    var manifest = final.Arguments[final.Arguments.ToList().IndexOf("-i") + 1];
-    Assert.Contains("manifest's-日本語", manifest);
-    Assert.True(File.Exists(manifest));
-    var contents = await File.ReadAllTextAsync(manifest);
-    Assert.Contains("L\\'auteur-日本語.m4a", contents);
+    Assert.Contains(runner.Specs, spec => spec.Arguments.Contains(second));
+    Assert.Contains("manifest's-日本語", result.TemporaryOutputPath);
     var media = await new FFprobeMediaProbe(new ProcessRunner(), tools).ProbeAsync(result.TemporaryOutputPath!);
     Assert.Single(media.AudioStreams);
     Assert.Equal("aac", media.AudioStreams[0].CodecName);
@@ -566,13 +570,22 @@ public sealed class FFmpegRealMediaIntegrationTests
 
   private sealed class FixedSpace : IStorageSpaceProvider { public long? GetAvailableBytes(string destinationDirectory) => long.MaxValue; }
 
-  private static ConversionPlan CreatePlan(AudioStrategy strategy, IReadOnlyList<string> sources, string destination, string sourceRoot) =>
-    CreatePlan(strategy, sources, destination, sourceRoot, sources.Select((path, index) => new ChapterEntry(index * 1_000_000L, (index + 1) * 1_000_000L, $"Chapter {index + 1}", "", Path.GetRelativePath(sourceRoot, path))).ToArray());
+  private static ConversionPlan CreatePlan(AudioStrategy strategy, IReadOnlyList<string> sources, string destination, string sourceRoot, StreamCopyJoin? copyJoin = null) =>
+    CreatePlan(strategy, sources, destination, sourceRoot, sources.Select((path, index) => new ChapterEntry(index * 1_000_000L, (index + 1) * 1_000_000L, $"Chapter {index + 1}", "", Path.GetRelativePath(sourceRoot, path))).ToArray(), copyJoin: copyJoin);
 
-  private static ConversionPlan CreatePlan(AudioStrategy strategy, IReadOnlyList<string> sources, string destination, string sourceRoot, IReadOnlyList<ChapterEntry> chapters, ValidationLevel validationLevel = ValidationLevel.Lightweight)
+  private static async Task<StreamCopyJoin?> CopyJoinAsync(MediaToolSet tools, AudioStrategy strategy, IReadOnlyList<string> sources)
+  {
+    if (strategy != AudioStrategy.AacStreamCopy || sources.Count < 2) return null;
+    var probe = new FFprobeMediaProbe(new ProcessRunner(), tools);
+    var timings = new List<PacketTiming>();
+    foreach (var source in sources) timings.Add((await probe.ProbeAsync(source)).AudioStreams[0].PacketTiming!);
+    return StreamCopyJoin.Create(timings);
+  }
+
+  private static ConversionPlan CreatePlan(AudioStrategy strategy, IReadOnlyList<string> sources, string destination, string sourceRoot, IReadOnlyList<ChapterEntry> chapters, ValidationLevel validationLevel = ValidationLevel.Lightweight, StreamCopyJoin? copyJoin = null)
   {
     var metadata = new BookMetadata(new Dictionary<SemanticField, AggregatedValue>(), new Dictionary<string, string>(), new Dictionary<SemanticField, IReadOnlyList<string>>());
-    return new ConversionPlan(sources, metadata, null, chapters, QualityProfileCatalog.Version1[2], validationLevel, CollisionPolicy.AvoidCollision, destination, strategy, [], new SpaceEstimate(1, 1, 1, 1, 0), 2, "integration", MetadataProfiles.GenericMp4);
+    return new ConversionPlan(sources, metadata, null, chapters, QualityProfileCatalog.Version1[2], validationLevel, CollisionPolicy.AvoidCollision, destination, strategy, [], new SpaceEstimate(1, 1, 1, 1, 0), 2, "integration", MetadataProfiles.GenericMp4, copyJoin: copyJoin);
   }
 
   private static ConversionPlan CreateTaggedPlan(string source, string cover, string destination)

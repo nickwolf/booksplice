@@ -112,6 +112,20 @@ public sealed class FFprobeMediaProbeTests
 
     Assert.Equal((14_016m * 1024m - 1014m) / 22_050m, result.Duration);
     Assert.Equal(result.Duration, result.AudioStreams.Single().Duration);
+    Assert.Equal(new PacketTiming(14_016, 1024, 0, 1014), result.AudioStreams.Single().PacketTiming);
+  }
+
+  [Fact]
+  public async Task ProbeAsyncExposesPacketCountSkipAndDiscardForAnAacFileWithPriming()
+  {
+    var runner = new SequenceRunner(
+      """{"streams":[{"index":0,"codec_name":"aac","codec_type":"audio","sample_rate":"44100","duration":"9","start_time":"0","time_base":"1/44100"}],"format":{"duration":"9","format_name":"mov,mp4,m4a,3gp,3g2,mj2"}}""",
+      Packets("1024,Skip Samples,2112,0", 98, "1024,Skip Samples,0,300", "1024"));
+    var probe = new FFprobeMediaProbe(runner, new MediaToolSet("ffmpeg", "ffprobe", "", ""));
+
+    var result = await probe.ProbeAsync("primed.aac", CancellationToken.None);
+
+    Assert.Equal(new PacketTiming(100, 1024, 2112, 300), result.AudioStreams.Single().PacketTiming);
   }
 
   [Fact]
@@ -125,6 +139,7 @@ public sealed class FFprobeMediaProbeTests
     var result = await probe.ProbeAsync("hevc.aac", CancellationToken.None);
 
     Assert.Equal((100m * 2048m - 4096m - 1536m) / 44_100m, result.Duration);
+    Assert.Equal(new PacketTiming(100, 2048, 4096, 1536), result.AudioStreams.Single().PacketTiming);
   }
 
   [Fact]

@@ -117,13 +117,13 @@ public sealed partial class FFmpegConversionExecutor : IConversionExecutor
       if (cancellationToken.IsCancellationRequested) return Cancelled(processes);
       IReadOnlyDictionary<string, string> tags;
       string metadata;
-      string? manifest = null;
       string? filter = null;
       string? coverFile = null;
       string? joined = null;
       string? intermediate = null;
       IReadOnlyList<SegmentRange>? ranges = null;
       IReadOnlyList<string>? segments = null;
+      IReadOnlyList<string>? copies = null;
       using (normalizer.BeginPhase(ConversionPhase.Preparation))
       {
         ValidatePlanPaths(plan);
@@ -133,21 +133,18 @@ public sealed partial class FFmpegConversionExecutor : IConversionExecutor
         tags = plan.MetadataProfile.Apply(plan.Metadata);
         metadata = Register(artifacts, job, "metadata.ffmeta");
         WriteMetadata(metadata, tags, plan.Chapters);
-        if (plan.Strategy == AudioStrategy.AacStreamCopy && plan.SourcePaths.Count > 1)
-        {
-          manifest = Register(artifacts, job, "concat.txt");
-          ConcatManifestWriter.WriteFile(manifest, plan.SourcePaths);
-        }
         if (plan.Strategy == AudioStrategy.FilterConcatTranscode)
         {
           filter = Register(artifacts, job, "filter.txt");
           FilterGraphWriter.WriteFile(filter, plan.SourcePaths.Count, plan.SampleRate, plan.Channels);
         }
-        if (plan.Strategy == AudioStrategy.SegmentedTranscode)
+        var copyJoin = plan.Strategy == AudioStrategy.AacStreamCopy && plan.SourcePaths.Count > 1;
+        if (plan.Strategy == AudioStrategy.SegmentedTranscode || copyJoin)
         {
           joined = Register(artifacts, job, "joined.aac");
           intermediate = Register(artifacts, job, "intermediate.m4a");
         }
+        if (copyJoin) copies = plan.SourcePaths.Select((_, index) => Register(artifacts, job, $"source-{index:D4}.aac")).ToArray();
         if (plan.Cover is { Origin: CoverOrigin.EmbeddedPicture } embedded)
         {
           coverFile = Register(artifacts, job, embedded.ContentType.Equals("image/png", StringComparison.OrdinalIgnoreCase) ? "cover.png" : "cover.jpg");
@@ -172,17 +169,29 @@ public sealed partial class FFmpegConversionExecutor : IConversionExecutor
         using (normalizer.BeginPhase(ConversionPhase.Assembly))
         {
           await JoinRangesAsync(plan, ranges!, segments!, joined!, intermediate!, processes, cancellationToken).ConfigureAwait(false);
-          var finalAssembly = await RunStageAsync(_commands.CreateFinal(plan, output, manifest, filter, metadata, coverFile, intermediate), normalizer, plan.SourcePaths.Count, null, cancellationToken).ConfigureAwait(false);
+          var finalAssembly = await RunStageAsync(_commands.CreateFinal(plan, output, filter, metadata, coverFile, intermediate), normalizer, plan.SourcePaths.Count, null, cancellationToken).ConfigureAwait(false);
           processes.Add(finalAssembly);
           ThrowIfFinalFailed(finalAssembly);
         }
       }
       else
       {
-        var phase = plan.Strategy == AudioStrategy.AacStreamCopy ? ConversionPhase.StreamCopy : ConversionPhase.Encoding;
-        using (normalizer.BeginPhase(phase))
+        if (copies is not null)
         {
-          var final = await RunStageAsync(_commands.CreateFinal(plan, output, manifest, filter, metadata, coverFile), normalizer, plan.SourcePaths.Count, null, cancellationToken).ConfigureAwait(false);
+          using (normalizer.BeginPhase(ConversionPhase.StreamCopy))
+          {
+            await JoinCopiesAsync(plan, copies, joined!, processes, normalizer, cancellationToken).ConfigureAwait(false);
+          }
+        }
+        using (normalizer.BeginPhase(copies is not null ? ConversionPhase.Assembly : plan.Strategy == AudioStrategy.AacStreamCopy ? ConversionPhase.StreamCopy : ConversionPhase.Encoding))
+        {
+          if (copies is not null)
+          {
+            normalizer.UsePasses(2);
+            await MuxCopyJoinAsync(plan, joined!, intermediate!, processes, normalizer, cancellationToken).ConfigureAwait(false);
+            normalizer.NextPass();
+          }
+          var final = await RunStageAsync(_commands.CreateFinal(plan, output, filter, metadata, coverFile, intermediate), normalizer, plan.SourcePaths.Count, null, cancellationToken).ConfigureAwait(false);
           processes.Add(final);
           ThrowIfFinalFailed(final);
         }

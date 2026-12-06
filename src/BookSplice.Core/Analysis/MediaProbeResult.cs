@@ -19,7 +19,10 @@ public sealed record AudioTrack(
   decimal? StartTime = null,
   string? CodecTag = null,
   string? ExtradataSha256 = null,
-  long? BitRate = null);
+  long? BitRate = null,
+  PacketTiming? PacketTiming = null);
+
+public sealed record PacketTiming(long Packets, long SamplesPerPacket, long SkipSamples, long DiscardPadding);
 
 public sealed record MediaAttachedPicture(
   int Index,
