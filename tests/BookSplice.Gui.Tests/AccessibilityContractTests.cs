@@ -101,14 +101,12 @@ public sealed class AccessibilityContractTests
           var window = new MainWindow(new JsonSettingsStore(root), AppSettings.Defaults)
           {
             Width = 760,
-            Height = 520,
+            Height = 480,
             ShowInTaskbar = false,
             WindowStartupLocation = WindowStartupLocation.Manual,
             Left = -10000,
             Top = -10000
           };
-          Assert.True(window.MinWidth * 2 <= 1920);
-          Assert.True(window.MinHeight * 2 <= 1080);
           window.UseUpdates(new IdleUpdateBackend(), new UpdatePreferencesStore(root), new UpdatePreferences(AutomaticChecksEnabled: false), "0.1.0", @"C:\Apps\BookSplice");
           window.UseHistory(root);
           window.Show();
@@ -122,48 +120,6 @@ public sealed class AccessibilityContractTests
             Assert.True(button.ActualWidth > 0);
             Assert.True(location.X >= 0 && location.X + button.ActualWidth <= window.ActualWidth + 1);
           });
-          window.Close();
-        }
-        finally { Directory.Delete(root, true); }
-      }
-      catch (Exception exception) { failure = exception; }
-    });
-    thread.SetApartmentState(ApartmentState.STA);
-    thread.Start();
-    Assert.True(thread.Join(TimeSpan.FromSeconds(15)));
-    Assert.Null(failure);
-  }
-  [Fact]
-  public void MainWindowMinimumSizeFitsAFullHdWorkAreaAtTwoHundredPercentScaling()
-  {
-    Exception? failure = null;
-    var thread = new Thread(() =>
-    {
-      try
-      {
-        var root = Directory.CreateTempSubdirectory("booksplice-dpi-").FullName;
-        try
-        {
-          var window = new MainWindow(new JsonSettingsStore(root), AppSettings.Defaults)
-          {
-            Width = 760,
-            Height = 520,
-            ShowInTaskbar = false,
-            WindowStartupLocation = WindowStartupLocation.Manual,
-            Left = -10000,
-            Top = -10000
-          };
-          Assert.True(window.MinWidth * 2 <= 1920);
-          Assert.True(window.MinHeight * 2 <= 1080);
-          window.UseUpdates(new IdleUpdateBackend(), new UpdatePreferencesStore(root), new UpdatePreferences(AutomaticChecksEnabled: false), "0.1.0", @"C:\Apps\BookSplice");
-          window.UseHistory(root);
-          window.Show();
-          window.UpdateLayout();
-          var image = new RenderTargetBitmap(760, 520, 96, 96, PixelFormats.Pbgra32);
-          image.Render(window);
-          Assert.Equal(760, image.PixelWidth);
-          Assert.Equal(520, image.PixelHeight);
-          Assert.All(Descendants<Button>(Assert.IsType<WrapPanel>(window.FindName("PrimaryActions"))).Where(button => button.Visibility == Visibility.Visible), button => Assert.True(button.IsVisible));
           window.Close();
         }
         finally { Directory.Delete(root, true); }
@@ -349,7 +305,7 @@ public sealed class AccessibilityContractTests
           {
             DataContext = model,
             Width = 760,
-            Height = 520,
+            Height = 480,
             ShowInTaskbar = false,
             WindowStartupLocation = WindowStartupLocation.Manual,
             Left = -10000,

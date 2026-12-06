@@ -29,6 +29,7 @@ public partial class App : Application
   protected override async void OnStartup(StartupEventArgs e)
   {
     base.OnStartup(e);
+    WindowPlacement.RegisterForAllWindows();
     var selfCheck = e.Args is ["--update-self-check", ..];
     var candidate = e.Args is ["--update-candidate", ..];
     _dataRoot = TryResolveDataRoot();

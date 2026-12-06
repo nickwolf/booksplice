@@ -81,6 +81,7 @@
                           <Setter Property="BorderBrush" Value="Firebrick"/>
                           <Setter Property="BorderThickness" Value="2"/>
                           <Setter Property="ToolTip" Value="A chapter needs a title"/>
+                          <Setter Property="AutomationProperties.HelpText" Value="A chapter needs a title"/>
                         </DataTrigger>
                       </Style.Triggers>
                     </Style>
