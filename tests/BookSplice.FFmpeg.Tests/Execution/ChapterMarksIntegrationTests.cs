@@ -48,16 +48,15 @@ public sealed class ChapterMarksIntegrationTests
     Assert.Equal(ConversionTerminalStatus.Succeeded, result.Status);
     var facts = await fixture.Probe.ProbeAsync(result.PublishedPath!);
     Assert.Equal(3, facts.Chapters.Count);
-    var expectedStarts = new[] { 0m, 7.5m, 20m };
+    var copied = result.Planning!.Plan!.CopyJoin!;
+    var expectedStarts = new[] { 0m, 7.5m, copied.FileStartSamples[1] / 44_100m };
     for (var index = 0; index < 3; index++)
     {
       Assert.True(Math.Abs(facts.Chapters[index].StartTime - expectedStarts[index]) <= 0.001m, $"Chapter {index} starts at {facts.Chapters[index].StartTime}.");
       Assert.Equal(marks[index].Title, facts.Chapters[index].RawTags["title"]);
     }
-    var planned = analysis.Chapters.TotalDurationMicroseconds / 1_000_000m;
     var audioEnd = facts.AudioStreams.Single().Duration!.Value;
-    // Stream-copied AAC keeps each source's priming, so the audio can run slightly past the planned total; that gap is not about chapter marks.
-    Assert.True(Math.Abs(facts.Chapters[^1].EndTime - planned) <= 0.001m, $"Last chapter ends at {facts.Chapters[^1].EndTime}; planned total is {planned}.");
+    Assert.True(Math.Abs(facts.Chapters[^1].EndTime - audioEnd) <= 0.001m, $"Last chapter ends at {facts.Chapters[^1].EndTime}; the audio ends at {audioEnd}.");
     Assert.True(facts.Chapters[^1].EndTime <= audioEnd + 0.001m, $"Last chapter ends at {facts.Chapters[^1].EndTime}, past the audio at {audioEnd}.");
     Assert.Equal(before, fixture.Hashes());
   }

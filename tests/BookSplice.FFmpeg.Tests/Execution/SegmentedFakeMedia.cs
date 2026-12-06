@@ -11,6 +11,8 @@ internal static partial class SegmentedFakeMedia
 {
   public static long SamplesOf(int sourceIndex) => 441_000 + 100 * sourceIndex;
 
+  public static int CopyFrames(int sourceIndex) => 100 + sourceIndex;
+
   public static bool TryHandle(ProcessSpec spec, IProgress<string>? progress, out string? standardError, int frameDelta = 0, bool corrupt = false)
   {
     standardError = null;
@@ -25,6 +27,12 @@ internal static partial class SegmentedFakeMedia
     {
       var match = SourceName().Match(arguments[arguments.IndexOf("-i") + 1]);
       standardError = $"[out#0/null @ 000001]   Output stream #0:0 (audio): 400 frames encoded ({SamplesOf(int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture))} samples); 400 packets muxed (1 bytes); ";
+      return true;
+    }
+    if (format >= 0 && arguments[format + 1] == "adts" && !arguments.Contains("-filter_complex"))
+    {
+      var match = SourceName().Match(arguments[arguments.IndexOf("-i") + 1]);
+      File.WriteAllBytes(arguments[^1], Adts(CopyFrames(int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture)) + frameDelta));
       return true;
     }
     if (format >= 0 && arguments[format + 1] == "adts")

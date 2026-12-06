@@ -117,6 +117,43 @@ public sealed class ConversionPhaseProgressTests
     Assert.All(events.Where(item => item.PhaseSpeed.HasValue), item => Assert.True(double.IsFinite(item.PhaseSpeed!.Value)));
   }
 
+  [Fact]
+  public void MultiFileStreamCopyCountsEachSourceExtraction()
+  {
+    var events = new List<ConversionProgress>();
+    var plan = FFmpegConversionExecutorTests.Plan(AudioStrategy.AacStreamCopy, 2, 1, durations: [10_000_000, 30_000_000]);
+    var normalizer = new ConversionProgressNormalizer(plan, new InlineProgress(events.Add), new ManualClock());
+    using var phase = normalizer.BeginPhase(ConversionPhase.StreamCopy);
+    normalizer.ForProcess(0, 0).Report("out_time_us=5000000");
+    Assert.Equal(12.5, events[^1].PhasePercent);
+    normalizer.CompleteProcess(0, 0);
+    Assert.Equal(25, events[^1].PhasePercent);
+    Assert.Equal(1, events[^1].CompletedSources);
+    Assert.Equal(2, events[^1].TotalSources);
+    normalizer.ForProcess(1, 1).Report("out_time_us=15000000");
+    Assert.Equal(62.5, events[^1].PhasePercent);
+  }
+
+  [Fact]
+  public void PassesShareTheAssemblyPhase()
+  {
+    var events = new List<ConversionProgress>();
+    var plan = FFmpegConversionExecutorTests.Plan(AudioStrategy.AacStreamCopy, 2, 1, durations: [10_000_000, 30_000_000]);
+    var normalizer = new ConversionProgressNormalizer(plan, new InlineProgress(events.Add), new ManualClock());
+    using var phase = normalizer.BeginPhase(ConversionPhase.Assembly);
+    normalizer.UsePasses(2);
+    normalizer.ForProcess(2, null).Report("out_time_us=20000000");
+    Assert.Equal(25, events[^1].PhasePercent);
+    normalizer.CompleteProcess(2, null);
+    Assert.Equal(50, events[^1].PhasePercent);
+    Assert.Null(events[^1].CompletedSources);
+    normalizer.NextPass();
+    normalizer.ForProcess(2, null).Report("out_time_us=20000000");
+    Assert.Equal(75, events[^1].PhasePercent);
+    normalizer.CompleteProcess(2, null);
+    Assert.Equal(100, events[^1].PhasePercent);
+  }
+
   private sealed class InlineProgress(Action<ConversionProgress> action) : IProgress<ConversionProgress>
   {
     public void Report(ConversionProgress value) => action(value);

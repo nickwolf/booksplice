@@ -35,6 +35,8 @@ public sealed class StreamCopyEligibility
       if (string.IsNullOrWhiteSpace(stream.ExtradataSha256)) reasons.Add("stream-copy.extradata-hash.missing");
       if (stream.StartTime is null) reasons.Add("stream-copy.timestamp.missing");
       else if (stream.StartTime != 0) reasons.Add(stream.StartTime < 0 ? "stream-copy.timestamp.negative" : "stream-copy.timestamp.nonzero");
+      if (stream.PacketTiming is null) reasons.Add("stream-copy.packet-timing.missing");
+      else if (stream.PacketTiming.SamplesPerPacket != StreamCopyJoin.SamplesPerPacket) reasons.Add("stream-copy.packet-size.unsupported");
       if (!IsMp4Family(file.ProbeResult.FormatNames)) reasons.Add("stream-copy.container.unsupported");
       if (string.Equals(Path.GetExtension(file.FullPath), ".m4b", StringComparison.OrdinalIgnoreCase)) reasons.Add("stream-copy.existing-m4b");
       if (reference is not null && !ReferenceEquals(stream, reference)) AddMismatches(reference, stream, reasons);

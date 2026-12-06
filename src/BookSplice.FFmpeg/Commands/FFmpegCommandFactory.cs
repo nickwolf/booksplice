@@ -6,20 +6,15 @@ namespace BookSplice.FFmpeg.Commands;
 
 public sealed class FFmpegCommandFactory(MediaToolSet tools)
 {
-  public ProcessSpec CreateFinal(ConversionPlan plan, string temporaryOutput, string? concatManifest = null, string? filterGraph = null, string? metadataFile = null, string? coverFile = null, string? intermediateAudio = null)
+  public ProcessSpec CreateFinal(ConversionPlan plan, string temporaryOutput, string? filterGraph = null, string? metadataFile = null, string? coverFile = null, string? intermediateAudio = null)
   {
     ArgumentNullException.ThrowIfNull(plan);
     var args = BaseArguments();
-    var useConcat = plan.Strategy == AudioStrategy.AacStreamCopy && plan.SourcePaths.Count > 1;
-    var segmented = plan.Strategy == AudioStrategy.SegmentedTranscode;
-    var sourceInputs = useConcat || segmented ? 1 : plan.SourcePaths.Count;
-    if (segmented)
+    var joined = plan.Strategy == AudioStrategy.SegmentedTranscode || plan.Strategy == AudioStrategy.AacStreamCopy && plan.SourcePaths.Count > 1;
+    var sourceInputs = joined ? 1 : plan.SourcePaths.Count;
+    if (joined)
     {
       args.AddRange(["-i", intermediateAudio ?? throw new ArgumentException("The joined audio file is required.", nameof(intermediateAudio))]);
-    }
-    else if (useConcat)
-    {
-      args.AddRange(["-f", "concat", "-safe", "0", "-i", concatManifest ?? throw new ArgumentException("A concat manifest is required.", nameof(concatManifest))]);
     }
     else
     {
@@ -64,6 +59,9 @@ public sealed class FFmpegCommandFactory(MediaToolSet tools)
     var index = cover.EmbeddedPictureIndex.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
     return new ProcessSpec(tools.FFmpegPath, ["-hide_banner", "-loglevel", "error", "-nostdin", "-i", cover.SourcePath, "-map", $"0:{index}", "-c:v", "copy", "-frames:v", "1", "-f", "image2pipe", "-y", output]);
   }
+  // ADTS keeps every packet whole, so the frames can be counted per source.
+  public ProcessSpec CreateCopyExtraction(string source, string output)
+    => new(tools.FFmpegPath, [.. BaseArguments(), "-i", source, "-map", "0:a:0", "-c", "copy", "-f", "adts", "-y", output]);
   // Decodes one source through the same chain the encoder sees. The verbose summary on stderr gives the sample count.
   public ProcessSpec CreateMeasure(ConversionPlan plan, string source)
     => new(tools.FFmpegPath, ["-hide_banner", "-loglevel", "verbose", "-nostdin", "-i", source, "-map", "0:a:0", "-vn", "-af", FilterGraphWriter.SourceChain(plan.SampleRate, plan.Channels), "-c:a", "pcm_s16le", "-f", "null", "-"]);

@@ -29,6 +29,7 @@ public sealed record StrategyExplanation(string Summary, IReadOnlyList<string> R
     Add("A source file is not in an MP4-family container.", "container.unsupported");
     Add("A source file is already an .m4b file.", "existing-m4b");
     Add("The source audio does not start at time zero.", "timestamp.negative", "timestamp.nonzero");
+    Add("The source AAC packets do not hold 1024 samples each.", "packet-size.unsupported");
     Add("The selected channel setting does not keep the source channel layout.", "channel-policy");
     Add("The source files have different sample rates.", "sample-rate.mismatch");
     Add("The source files have different channel counts.", "channel-count.mismatch");
@@ -44,7 +45,7 @@ public sealed record StrategyExplanation(string Summary, IReadOnlyList<string> R
   private static readonly (string Code, string Name)[] MissingEvidence =
   [
     ("profile", "profile"), ("channel-count", "channel count"), ("channel-layout", "channel layout"), ("sample-rate", "sample rate"),
-    ("time-base", "time base"), ("codec-tag", "codec tag"), ("extradata-hash", "codec setup data"), ("start-time", "start time"),
+    ("time-base", "time base"), ("codec-tag", "codec tag"), ("extradata-hash", "codec setup data"), ("start-time", "start time"), ("packet-timing", "packet timing"),
   ];
 
   private static string JoinNames(string[] names) => names.Length switch

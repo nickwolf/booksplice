@@ -1,3 +1,4 @@
+using BookSplice.Core.Analysis;
 using BookSplice.Core.Chapters;
 using BookSplice.Core.Covers;
 using BookSplice.Core.Metadata;
@@ -60,6 +61,46 @@ public sealed class FFmpegConversionExecutorTests
     Assert.Contains(runner.Specs[0].Arguments, value => value.EndsWith(@"source-00.mp3", StringComparison.OrdinalIgnoreCase));
   }
 
+  [Fact]
+  public async Task ManySourceStreamCopyExtractsEachSourceThenWrapsTheJoinedFrames()
+  {
+    using var root = new TemporaryDirectory();
+    var runner = new FakeRunner();
+    var plan = Plan(AudioStrategy.AacStreamCopy, 3, 1);
+    var result = await Executor(runner, root.Path).ExecuteAsync(plan, CancellationToken.None);
+
+    Assert.Equal(ExecutionStatus.Succeeded, result.Status);
+    var job = Directory.GetDirectories(root.Path).Single();
+    Assert.Equal(5, runner.Specs.Count);
+    for (var index = 0; index < 3; index++)
+    {
+      var arguments = runner.Specs[index].Arguments;
+      Assert.Equal(plan.SourcePaths[index], arguments[arguments.ToList().IndexOf("-i") + 1]);
+      Assert.Equal(["-map", "0:a:0", "-c", "copy", "-f", "adts"], arguments.Skip(arguments.ToList().IndexOf("-map")).Take(6));
+      Assert.Equal(Path.Combine(job, $"source-{index:D4}.aac"), arguments[^1]);
+    }
+    var intermediate = runner.Specs[3];
+    Assert.Equal(Path.Combine(job, "joined.aac"), intermediate.Arguments[intermediate.Arguments.ToList().IndexOf("-i") + 1]);
+    var final = runner.Specs[4];
+    Assert.Equal(Path.Combine(job, "intermediate.m4a"), final.Arguments[final.Arguments.ToList().IndexOf("-i") + 1]);
+    Assert.All(runner.Specs, spec => Assert.DoesNotContain("concat", spec.Arguments));
+    Assert.Equal(["intermediate.m4a", "metadata.ffmeta", "output.m4b"], Directory.GetFiles(job).Select(Path.GetFileName).Order());
+    var elst = SegmentedFakeMedia.ReadElst(File.ReadAllBytes(Path.Combine(job, "intermediate.m4a")), 1);
+    Assert.Equal((plan.CopyJoin!.TotalSamples * 640, 1024L), elst);
+  }
+
+  [Fact]
+  public async Task ManySourceStreamCopyFailsWhenASourceDoesNotYieldItsProbedFrameCount()
+  {
+    using var root = new TemporaryDirectory();
+    var runner = new FakeRunner { SegmentFrameDelta = 1 };
+    var result = await Executor(runner, root.Path).ExecuteAsync(Plan(AudioStrategy.AacStreamCopy, 2, 1), CancellationToken.None);
+
+    Assert.Equal(ExecutionStatus.Failed, result.Status);
+    Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Code == "execution.segment-join-failed");
+    Assert.Single(runner.Specs);
+  }
+
   [Theory]
   [InlineData(AudioStrategy.DirectTranscode, ConversionPhase.Encoding)]
   [InlineData(AudioStrategy.FilterConcatTranscode, ConversionPhase.Encoding)]
@@ -72,7 +113,7 @@ public sealed class FFmpegConversionExecutorTests
     var result = await Executor(new FakeRunner(), root.Path).ExecuteAsync(Plan(strategy, 2, 2), CancellationToken.None, new InlineProgress<ConversionProgress>(events.Add));
 
     Assert.Equal(ExecutionStatus.Succeeded, result.Status);
-    var expected = strategy == AudioStrategy.SegmentedTranscode
+    var expected = strategy is AudioStrategy.SegmentedTranscode or AudioStrategy.AacStreamCopy
       ? new[] { ConversionPhase.Preparation, audioPhase, ConversionPhase.Assembly, ConversionPhase.MetadataWriting }
       : new[] { ConversionPhase.Preparation, audioPhase, ConversionPhase.MetadataWriting };
     Assert.Equal(expected.Select(phase => (ConversionPhase?)phase), events.Where(item => item.IsPhaseEntry).Select(item => item.Phase));
@@ -478,10 +519,11 @@ public sealed class FFmpegConversionExecutorTests
 
   internal static ConversionPlan Plan(AudioStrategy strategy, int count, int jobs, string? destination = null, string? sourceOverride = null, BookMetadata? metadata = null, MetadataProfile? metadataProfile = null, IReadOnlyList<long?>? durations = null, bool chaptersEnabled = true, CoverCandidate? cover = null)
   {
+    var copyJoin = strategy == AudioStrategy.AacStreamCopy && count > 1 ? StreamCopyJoin.Create(Enumerable.Range(0, count).Select(index => new PacketTiming(SegmentedFakeMedia.CopyFrames(index), 1024, 1024, 500)).ToArray()) : null;
     var sources = Enumerable.Range(0, count).Select(index => index == 0 && sourceOverride is not null ? sourceOverride : Path.Combine(Path.GetTempPath(), $"source-{index:D2}.mp3")).ToArray();
     var chapters = chaptersEnabled ? sources.Select((_, index) => new ChapterEntry(index * 10_000_000L, (index + 1) * 10_000_000L, $"Chapter {index + 1}", string.Empty, sources[index])).ToArray() : [];
     metadata ??= new BookMetadata(new Dictionary<SemanticField, AggregatedValue>(), new Dictionary<string, string>(), new Dictionary<SemanticField, IReadOnlyList<string>>());
-    return new ConversionPlan(sources, metadata, cover, chapters, QualityProfileCatalog.Version1[2], ValidationLevel.Lightweight, CollisionPolicy.AvoidCollision, destination ?? Path.Combine(Path.GetTempPath(), $"planned-{Guid.NewGuid():N}.m4b"), strategy, [], new SpaceEstimate(1, 1, 1, 1, 0), jobs, "test", metadataProfile ?? MetadataProfiles.GenericMp4, sourceDurationsMicroseconds: durations);
+    return new ConversionPlan(sources, metadata, cover, chapters, QualityProfileCatalog.Version1[2], ValidationLevel.Lightweight, CollisionPolicy.AvoidCollision, destination ?? Path.Combine(Path.GetTempPath(), $"planned-{Guid.NewGuid():N}.m4b"), strategy, [], new SpaceEstimate(1, 1, 1, 1, 0), jobs, "test", metadataProfile ?? MetadataProfiles.GenericMp4, sourceDurationsMicroseconds: durations, copyJoin: copyJoin);
   }
 
   private sealed class FakeRunner : IProcessRunner

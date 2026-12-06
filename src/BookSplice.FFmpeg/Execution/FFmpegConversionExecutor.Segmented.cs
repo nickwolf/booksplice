@@ -58,6 +58,37 @@ public sealed partial class FFmpegConversionExecutor
     catch (InvalidDataException exception) { throw new SegmentedAssemblyException(exception.Message); }
   }
 
+  // Appends each source's packets whole, so no join shortens a packet.
+  private async Task JoinCopiesAsync(ConversionPlan plan, IReadOnlyList<string> copies, string joined, List<ProcessResult> processes, ConversionProgressNormalizer normalizer, CancellationToken cancellationToken)
+  {
+    var join = plan.CopyJoin ?? throw new SegmentedAssemblyException("The plan has no copy join evidence.");
+    if (join.PacketCounts.Count != copies.Count) throw new SegmentedAssemblyException("The copy join evidence does not match the sources.");
+    using var output = new FileStream(joined, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16);
+    for (var index = 0; index < copies.Count; index++)
+    {
+      cancellationToken.ThrowIfCancellationRequested();
+      var result = await RunStageAsync(_commands.CreateCopyExtraction(plan.SourcePaths[index], copies[index]), normalizer, index, index, cancellationToken).ConfigureAwait(false);
+      processes.Add(result);
+      if (result.ExitCode != 0) throw new FFmpegProcessFailedException(result.ExitCode);
+      var lengths = AdtsFrames.ReadLengths(copies[index]);
+      if (lengths.Count != join.PacketCounts[index]) throw new SegmentedAssemblyException("A copied source has an unexpected number of frames.");
+      AdtsFrames.Append(copies[index], lengths, 0, lengths.Count - 1, output);
+      File.Delete(copies[index]);
+    }
+  }
+
+  // The edit list hides the first file's priming and the last file's end padding.
+  private async Task MuxCopyJoinAsync(ConversionPlan plan, string joined, string intermediate, List<ProcessResult> processes, ConversionProgressNormalizer normalizer, CancellationToken cancellationToken)
+  {
+    var join = plan.CopyJoin ?? throw new SegmentedAssemblyException("The plan has no copy join evidence.");
+    var result = await RunStageAsync(_commands.CreateIntermediate(plan, joined, intermediate), normalizer, plan.SourcePaths.Count, null, cancellationToken).ConfigureAwait(false);
+    processes.Add(result);
+    if (result.ExitCode != 0) throw new FFmpegProcessFailedException(result.ExitCode);
+    File.Delete(joined);
+    try { Mp4MetadataBoxes.PatchSingleEditList(intermediate, join.LeadingSkipSamples, join.TotalSamples, plan.SampleRate); }
+    catch (InvalidDataException exception) { throw new SegmentedAssemblyException(exception.Message); }
+  }
+
   private static async Task<T[]> RunLimitedAsync<T>(int count, int jobs, Func<int, CancellationToken, Task<T>> work, CancellationToken cancellationToken)
   {
     using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

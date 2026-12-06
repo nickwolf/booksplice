@@ -132,7 +132,11 @@ public sealed class CliEndToEndTests
     {
       using var auditJson = JsonDocument.Parse(File.ReadAllBytes(audit));
       Assert.Equal("AacStreamCopy", auditJson.RootElement.GetProperty("plan").GetProperty("strategy").GetString());
-      Assert.Contains("-c:a copy", auditJson.RootElement.GetProperty("commandEvidence")[0].GetString(), StringComparison.Ordinal);
+      var evidence = auditJson.RootElement.GetProperty("commandEvidence").EnumerateArray().Select(item => item.GetString()!).ToArray();
+      Assert.Equal(4, evidence.Length);
+      Assert.Contains("-f adts", evidence[0], StringComparison.Ordinal);
+      Assert.DoesNotContain(evidence, item => item.Contains("concat", StringComparison.Ordinal));
+      Assert.Contains("-c:a copy", evidence[^1], StringComparison.Ordinal);
     }
     foreach (var output in Directory.GetFiles(outputDirectory, "*.m4b"))
     {
